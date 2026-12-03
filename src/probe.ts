@@ -49,6 +49,7 @@ type OrcaProbeCache = {
 }
 
 const PROBE_TIMEOUT_MS = 3000
+const ORCA_CLI_TIMEOUT_MS = 8000
 
 /**
  * Returns OS-specific installation or login command for an item without bundled binaries.
@@ -82,8 +83,14 @@ export function getInstallSpec(
 
   const def = CATALOG_ITEM_MAP[itemId]
   if (def.kind === 'orca_plugin' && def.pluginKey) {
+    const installRef =
+      itemId === 'plugin.openvpn-auto'
+        ? 'https://github.com/Quanghau123/orca-openvpn-auto.git'
+        : itemId === 'plugin.vps-manager'
+          ? 'https://github.com/Quanghau123/orca-vps-manager.git'
+          : def.pluginKey
     return {
-      command: `orca plugin install ${def.pluginKey}`,
+      command: `orca plugin install ${installRef}`,
       requiresInteractiveTerminal: true,
       noteKey: 'hint.run_admin_or_terminal'
     }
@@ -158,11 +165,102 @@ function parseJsonSafe(raw: string): Record<string, unknown> | null {
   }
 }
 
+function scoreOrcaCliCandidate(candidate: string, platform: NodeJS.Platform): number {
+  const norm = candidate.replace(/\//g, '\\').toLowerCase()
+  if (platform === 'win32') {
+    if (norm.endsWith('\\resources\\bin\\orca.exe')) return 0
+    if (norm.endsWith('\\bin\\orca.exe')) return 1
+    if (norm.endsWith('\\resources\\bin\\orca.cmd')) return 2
+    if (norm.endsWith('\\orca.exe') && !norm.endsWith('\\programs\\orca\\orca.exe')) return 3
+    if (norm.endsWith('\\orca.cmd')) return 4
+    return 10
+  }
+  if (norm.includes('/resources/bin/orca') || norm.endsWith('/bin/orca')) return 0
+  if (norm.includes('/contents/macos/')) return 10
+  return 1
+}
+
+function buildOrcaCliEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const next = { ...env }
+  delete next.ELECTRON_RUN_AS_NODE
+  return next
+}
+
+async function resolveOrcaCli(
+  platform: NodeJS.Platform,
+  envCtx: { env: NodeJS.ProcessEnv; processPath: string; freshUserPath: string },
+  run: NonNullable<ProbeDeps['execFileAsync']>,
+  fileExists: (p: string) => boolean
+): Promise<string> {
+  const locator = platform === 'win32' ? 'where.exe' : 'which'
+  const res = await run(locator, ['orca'], { timeout: PROBE_TIMEOUT_MS, env: envCtx.env })
+  const candidates = res.ok
+    ? res.stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+    : []
+
+  const expanded: string[] = []
+  for (const c of candidates) {
+    expanded.push(c)
+    if (platform === 'win32' && /\\orca\.exe$/i.test(c)) {
+      const siblingCli = join(dirname(c), 'resources', 'bin', 'orca.exe')
+      if (fileExists(siblingCli)) expanded.push(siblingCli)
+    }
+  }
+
+  if (expanded.length > 0) {
+    const sorted = [...expanded].sort(
+      (a, b) => scoreOrcaCliCandidate(a, platform) - scoreOrcaCliCandidate(b, platform)
+    )
+    if (scoreOrcaCliCandidate(sorted[0], platform) < 10) {
+      return sorted[0]
+    }
+  }
+
+  if (platform === 'win32') {
+    const localAppData = envCtx.env.LOCALAPPDATA || ''
+    if (localAppData) {
+      const std = join(localAppData, 'Programs', 'orca', 'resources', 'bin', 'orca.exe')
+      if (fileExists(std)) return std
+    }
+  }
+  return 'orca'
+}
+
+async function runResolvedCommand(
+  run: NonNullable<ProbeDeps['execFileAsync']>,
+  commandPath: string,
+  args: readonly string[],
+  platform: NodeJS.Platform,
+  options: { timeout: number; env: NodeJS.ProcessEnv }
+): Promise<ExecResult> {
+  if (platform === 'win32' && /\.(cmd|bat)$/i.test(commandPath)) {
+    return run('cmd.exe', ['/d', '/s', '/c', commandPath, ...args], options)
+  }
+  return run(commandPath, args, options)
+}
+
+function scoreWindowsExecutable(candidate: string): number {
+  const lower = candidate.toLowerCase()
+  if (lower.endsWith('.exe')) return 0
+  if (lower.endsWith('.cmd')) return 1
+  if (lower.endsWith('.bat')) return 2
+  if (lower.endsWith('.ps1')) return 4
+  return 3
+}
+
 async function fetchOrcaPlugins(
+  orcaBin: string,
+  platform: NodeJS.Platform,
   run: NonNullable<ProbeDeps['execFileAsync']>,
   env: NodeJS.ProcessEnv
 ): Promise<OrcaPluginRecord[]> {
-  const res = await run('orca', ['plugin', 'list', '--json'], { timeout: PROBE_TIMEOUT_MS, env })
+  const res = await runResolvedCommand(run, orcaBin, ['plugin', 'list', '--json'], platform, {
+    timeout: ORCA_CLI_TIMEOUT_MS,
+    env: buildOrcaCliEnv(env)
+  })
   if (!res.ok) return []
   const parsed = parseJsonSafe(res.stdout)
   const result = parsed?.result as Record<string, unknown> | undefined
@@ -178,10 +276,15 @@ async function fetchOrcaPlugins(
 }
 
 async function fetchOrcaBots(
+  orcaBin: string,
+  platform: NodeJS.Platform,
   run: NonNullable<ProbeDeps['execFileAsync']>,
   env: NodeJS.ProcessEnv
 ): Promise<{ id: string; name: string }[]> {
-  const res = await run('orca', ['bot', 'list', '--json'], { timeout: PROBE_TIMEOUT_MS, env })
+  const res = await runResolvedCommand(run, orcaBin, ['bot', 'list', '--json'], platform, {
+    timeout: ORCA_CLI_TIMEOUT_MS,
+    env: buildOrcaCliEnv(env)
+  })
   if (!res.ok) return []
   const parsed = parseJsonSafe(res.stdout)
   const result = parsed?.result as Record<string, unknown> | undefined
@@ -196,10 +299,15 @@ async function fetchOrcaBots(
 }
 
 async function fetchOrcaConnectors(
+  orcaBin: string,
+  platform: NodeJS.Platform,
   run: NonNullable<ProbeDeps['execFileAsync']>,
   env: NodeJS.ProcessEnv
 ): Promise<OrcaConnectorRecord[]> {
-  const res = await run('orca', ['bot', 'connectors', '--json'], { timeout: PROBE_TIMEOUT_MS, env })
+  const res = await runResolvedCommand(run, orcaBin, ['bot', 'connectors', '--json'], platform, {
+    timeout: ORCA_CLI_TIMEOUT_MS,
+    env: buildOrcaCliEnv(env)
+  })
   if (!res.ok) return []
   const parsed = parseJsonSafe(res.stdout)
   const result = parsed?.result as Record<string, unknown> | undefined
@@ -241,16 +349,20 @@ async function resolveExecutable(
   for (const name of names) {
     const res = await run(locator, [name], { timeout: PROBE_TIMEOUT_MS, env: combinedEnv })
     if (!res.ok) continue
-    const firstLine = res.stdout
+    const candidates = res.stdout
       .split(/\r?\n/)
       .map((line) => line.trim())
-      .find(Boolean)
-    if (!firstLine) continue
-    const binDir = dirname(firstLine)
+      .filter(Boolean)
+    if (candidates.length === 0) continue
+    const best =
+      platform === 'win32'
+        ? [...candidates].sort((a, b) => scoreWindowsExecutable(a) - scoreWindowsExecutable(b))[0]
+        : candidates[0]
+    const binDir = dirname(best)
     const inProcessPath = hasPathEntry(processPath, binDir, platform)
     const inUserPath =
       inProcessPath || (platform === 'win32' && hasPathEntry(freshUserPath, binDir, platform))
-    return { binaryName: name, resolvedPath: firstLine, inProcessPath, inUserPath }
+    return { binaryName: name, resolvedPath: best, inProcessPath, inUserPath }
   }
   return { binaryName: null, resolvedPath: null, inProcessPath: false, inUserPath: false }
 }
@@ -317,7 +429,8 @@ async function probeItemWithContext(
   platform: NodeJS.Platform,
   envCtx: { env: NodeJS.ProcessEnv; processPath: string; freshUserPath: string },
   cache: OrcaProbeCache,
-  deps: ProbeDeps
+  deps: ProbeDeps,
+  allowAnyGitLabHost = false
 ): Promise<ProbeItemResult> {
   const now = (deps.now ?? Date.now)()
   const home = (deps.homedir ?? homedir)()
@@ -365,7 +478,7 @@ async function probeItemWithContext(
     )
     if (!located.binaryName || !located.resolvedPath) return baseResult
 
-    const verRes = await run(located.resolvedPath, ['--version'], {
+    const verRes = await runResolvedCommand(run, located.resolvedPath, ['--version'], platform, {
       timeout: PROBE_TIMEOUT_MS,
       env: envCtx.env
     })
@@ -374,20 +487,39 @@ async function probeItemWithContext(
     const needsShellRestart = detectedPresent && !located.inProcessPath && located.inUserPath
 
     let authReady = !def.requiresAuth
+    let versionLabel = extractVersionLine(verRes)
     if (def.id === 'tool.gh' && detectedPresent) {
-      const authRes = await run(located.resolvedPath, ['auth', 'status'], {
+      const authRes = await runResolvedCommand(run, located.resolvedPath, ['auth', 'status'], platform, {
         timeout: PROBE_TIMEOUT_MS,
         env: envCtx.env
       })
       authReady = authRes.ok
     } else if (def.id === 'tool.glab' && detectedPresent) {
       const hostname = extractHostname(gitlabHostUrl)
-      const authRes = await run(
+      const authRes = await runResolvedCommand(
+        run,
         located.resolvedPath,
         ['auth', 'status', '--hostname', hostname],
+        platform,
         { timeout: PROBE_TIMEOUT_MS, env: envCtx.env }
       )
       authReady = authRes.ok
+      if (!authReady && allowAnyGitLabHost && hostname === 'gitlab.com') {
+        const anyRes = await runResolvedCommand(
+          run,
+          located.resolvedPath,
+          ['auth', 'status'],
+          platform,
+          { timeout: PROBE_TIMEOUT_MS, env: envCtx.env }
+        )
+        if (anyRes.ok) {
+          authReady = true
+          const hostMatch = `${anyRes.stdout}\n${anyRes.stderr}`.match(/Logged in to\s+([^\s]+)/i)
+          if (hostMatch?.[1] && versionLabel) {
+            versionLabel = `${versionLabel} (${hostMatch[1]})`
+          }
+        }
+      }
     }
 
     return {
@@ -396,7 +528,7 @@ async function probeItemWithContext(
       pathReady,
       authReady,
       needsShellRestart,
-      detectedVersion: extractVersionLine(verRes),
+      detectedVersion: versionLabel,
       resolvedBinaryPath: located.resolvedPath,
       noteCode: needsShellRestart ? 'hint.open_new_terminal' : null
     }
@@ -457,15 +589,46 @@ async function probeItemWithContext(
   if (def.kind === 'orca_connector') {
     const sourceName = def.presetTag
     const connector = cache.connectors.find((c) => c.source.toLowerCase() === sourceName)
-    if (!connector) return baseResult
-    return {
-      ...baseResult,
-      detectedPresent: true,
-      pathReady: true,
-      authReady: connector.signedIn,
-      detectedVersion: connector.signedIn ? 'connected' : 'not signed in',
-      noteCode: connector.signedIn ? null : 'hint.orca_settings_connector'
+    if (connector) {
+      return {
+        ...baseResult,
+        detectedPresent: true,
+        pathReady: true,
+        authReady: connector.signedIn,
+        detectedVersion: connector.signedIn ? 'connected' : 'not signed in',
+        noteCode: connector.signedIn ? null : 'hint.orca_settings_connector'
+      }
     }
+    if (def.id === 'connector.github') {
+      const ghLocated = await resolveExecutable(
+        ['gh'],
+        platform,
+        envCtx.env,
+        envCtx.processPath,
+        envCtx.freshUserPath,
+        run
+      )
+      if (ghLocated.resolvedPath) {
+        const ghAuth = await runResolvedCommand(
+          run,
+          ghLocated.resolvedPath,
+          ['auth', 'status'],
+          platform,
+          { timeout: PROBE_TIMEOUT_MS, env: envCtx.env }
+        )
+        if (ghAuth.ok) {
+          return {
+            ...baseResult,
+            detectedPresent: true,
+            pathReady: true,
+            authReady: true,
+            detectedVersion: 'gh signed in',
+            noteCode: null
+          }
+        }
+      }
+    }
+    return { ...baseResult, noteCode: 'hint.orca_settings_connector' }
   }
 
   return baseResult
@@ -482,18 +645,20 @@ export async function scanAllItems(
 ): Promise<Record<ItemId, ProbeItemResult>> {
   const platform = deps.platform ?? process.platform
   const run = deps.execFileAsync ?? defaultExecFileAsync
+  const fileExists = deps.existsSync ?? existsSync
   const envCtx = await buildCombinedProbeEnv(deps)
+  const orcaBin = await resolveOrcaCli(platform, envCtx, run, fileExists)
 
   const [plugins, bots, connectors] = await Promise.all([
-    fetchOrcaPlugins(run, envCtx.env),
-    fetchOrcaBots(run, envCtx.env),
-    fetchOrcaConnectors(run, envCtx.env)
+    fetchOrcaPlugins(orcaBin, platform, run, envCtx.env),
+    fetchOrcaBots(orcaBin, platform, run, envCtx.env),
+    fetchOrcaConnectors(orcaBin, platform, run, envCtx.env)
   ])
   const cache: OrcaProbeCache = { plugins, bots, connectors }
 
   const results = await Promise.all(
     CATALOG_ITEMS.map((def) =>
-      probeItemWithContext(def, gitlabHostUrl, platform, envCtx, cache, deps)
+      probeItemWithContext(def, gitlabHostUrl, platform, envCtx, cache, deps, true)
     )
   )
 
@@ -520,15 +685,19 @@ export async function verifySingleItem(
   const envCtx = await buildCombinedProbeEnv(deps)
 
   const cache: OrcaProbeCache = { plugins: [], bots: [], connectors: [] }
+  const fileExists = deps.existsSync ?? existsSync
   if (def.kind === 'orca_plugin') {
-    cache.plugins = await fetchOrcaPlugins(run, envCtx.env)
+    const orcaBin = await resolveOrcaCli(platform, envCtx, run, fileExists)
+    cache.plugins = await fetchOrcaPlugins(orcaBin, platform, run, envCtx.env)
   } else if (def.kind === 'bot_template') {
-    cache.bots = await fetchOrcaBots(run, envCtx.env)
+    const orcaBin = await resolveOrcaCli(platform, envCtx, run, fileExists)
+    cache.bots = await fetchOrcaBots(orcaBin, platform, run, envCtx.env)
   } else if (def.kind === 'orca_connector') {
-    cache.connectors = await fetchOrcaConnectors(run, envCtx.env)
+    const orcaBin = await resolveOrcaCli(platform, envCtx, run, fileExists)
+    cache.connectors = await fetchOrcaConnectors(orcaBin, platform, run, envCtx.env)
   }
 
-  return probeItemWithContext(def, gitlabHostUrl, platform, envCtx, cache, deps)
+  return probeItemWithContext(def, gitlabHostUrl, platform, envCtx, cache, deps, false)
 }
 
 /**

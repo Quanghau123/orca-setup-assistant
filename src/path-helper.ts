@@ -139,11 +139,15 @@ export function getStandardInstallDirs(
     const localAppData = env.LOCALAPPDATA || join(home, 'AppData', 'Local')
     const appData = env.APPDATA || join(home, 'AppData', 'Roaming')
     return [
+      join(localAppData, 'Programs', 'orca', 'resources', 'bin'),
+      join(programFiles, 'glab'),
       join(programFiles, 'glab', 'bin'),
       join(programFiles, 'GitHub CLI'),
       join(programFiles, 'Git', 'cmd'),
       join(programFiles, 'nodejs'),
+      join(programFilesX86, 'glab'),
       join(programFilesX86, 'glab', 'bin'),
+      join(localAppData, 'Programs', 'glab'),
       join(localAppData, 'Programs', 'glab', 'bin'),
       join(localAppData, 'Programs', 'Git', 'cmd'),
       join(localAppData, 'Microsoft', 'WinGet', 'Links'),
@@ -155,6 +159,7 @@ export function getStandardInstallDirs(
   }
   if (platform === 'darwin') {
     return [
+      '/Applications/Orca.app/Contents/Resources/bin',
       '/opt/homebrew/bin',
       '/usr/local/bin',
       join(home, '.local', 'bin'),

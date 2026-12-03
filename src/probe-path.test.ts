@@ -217,3 +217,91 @@ test('scanAllItems probes parallel items and flags needsShellRestart when in fre
   assert.equal(probes['connector.github'].authReady, true)
   assert.equal(probes['connector.linear'].authReady, false)
 })
+
+test('prefers .exe/.cmd over POSIX shims on Windows and detects self-hosted glab login in scanAllItems', async () => {
+  const probes = await scanAllItems('https://gitlab.com', {
+    platform: 'win32',
+    env: {
+      PATH: 'C:\\Windows\\System32;C:\\Users\\dev\\AppData\\Roaming\\npm',
+      APPDATA: 'C:\\Users\\dev\\AppData\\Roaming',
+      LOCALAPPDATA: 'C:\\Users\\dev\\AppData\\Local'
+    },
+    homedir: () => 'C:\\Users\\dev',
+    now: () => 6000,
+    existsSync: () => false,
+    execFileAsync: async (file, args) => {
+      if (file === 'reg.exe') {
+        return { ok: true, code: 0, stdout: '', stderr: '', timedOut: false }
+      }
+      if (file === 'where.exe' && args[0] === 'orca') {
+        return {
+          ok: true,
+          code: 0,
+          stdout:
+            'C:\\Users\\dev\\AppData\\Local\\Programs\\orca\\Orca.exe\r\nC:\\Users\\dev\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.cmd\r\nC:\\Users\\dev\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe\r\n',
+          stderr: '',
+          timedOut: false
+        }
+      }
+      if (
+        file === 'C:\\Users\\dev\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe' &&
+        args[0] === 'plugin'
+      ) {
+        return {
+          ok: true,
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            result: { plugins: [{ pluginKey: 'dohaidang.vietnamese', version: '1.3.1', status: 'idle' }] }
+          }),
+          stderr: '',
+          timedOut: false
+        }
+      }
+      if (file === 'where.exe' && args[0] === 'claude') {
+        return {
+          ok: true,
+          code: 0,
+          stdout:
+            'C:\\Users\\dev\\AppData\\Roaming\\npm\\claude\r\nC:\\Users\\dev\\AppData\\Roaming\\npm\\claude.cmd\r\n',
+          stderr: '',
+          timedOut: false
+        }
+      }
+      if (file === 'cmd.exe' && args[3] === 'C:\\Users\\dev\\AppData\\Roaming\\npm\\claude.cmd') {
+        return { ok: true, code: 0, stdout: '2.1.334 (Claude Code)\n', stderr: '', timedOut: false }
+      }
+      if (file === 'where.exe' && args[0] === 'glab') {
+        return {
+          ok: true,
+          code: 0,
+          stdout: 'C:\\Program Files\\glab\\glab.exe\r\n',
+          stderr: '',
+          timedOut: false
+        }
+      }
+      if (file === 'C:\\Program Files\\glab\\glab.exe' && args[0] === '--version') {
+        return { ok: true, code: 0, stdout: 'glab 1.133.0\n', stderr: '', timedOut: false }
+      }
+      if (file === 'C:\\Program Files\\glab\\glab.exe' && args[0] === 'auth') {
+        if (args.includes('--hostname')) {
+          return { ok: false, code: 1, stdout: '', stderr: 'not logged in to gitlab.com', timedOut: false }
+        }
+        return {
+          ok: true,
+          code: 0,
+          stdout: 'gitam2.altamedia.vn\n  Logged in to gitam2.altamedia.vn as hau.nq\n',
+          stderr: '',
+          timedOut: false
+        }
+      }
+      return { ok: false, code: 1, stdout: '', stderr: '', timedOut: false }
+    }
+  })
+
+  assert.equal(probes['ui.vietnamese'].detectedPresent, true)
+  assert.equal(probes['ui.vietnamese'].detectedVersion, '1.3.1')
+  assert.equal(probes['ai.claude'].detectedVersion, '2.1.334 (Claude Code)')
+  assert.equal(probes['tool.glab'].authReady, true)
+  assert.equal(probes['tool.glab'].detectedVersion, 'glab 1.133.0 (gitam2.altamedia.vn)')
+})
