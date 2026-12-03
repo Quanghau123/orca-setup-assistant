@@ -144,7 +144,7 @@ test('GitLab self-hosted validates URL, masks token input, exports clean preset 
   assert.equal(host.callsOf('files.saveAs').length, 1)
 
   // Move to CLI & GitLab step -> select Self-hosted -> test connection with masked token
-  await view.select({ role: 'tablist' }, 'group_cli')
+  await view.press({ text: '3. CLI & GitLab' })
   await view.select({ label: 'GitLab Server Type' }, 'self_hosted')
   await view.type({ label: 'GitLab Server URL' }, 'https://git.company.local', { replace: true })
   const tokenInput = view.find({ label: 'Personal Access Token (RAM only — never written to disk)' })
@@ -157,7 +157,7 @@ test('GitLab self-hosted validates URL, masks token input, exports clean preset 
   assert.notEqual(view.find({ text: /Connected to https:\/\/git\.company\.local as @devuser/ }), null)
 
   // Move to Summary and export diagnostic report
-  await view.select({ role: 'tablist' }, 'summary')
+  await view.press({ text: '6. Summary' })
   await view.press({ text: 'Export Diagnostic Report (.md)' })
   assert.equal(host.callsOf('files.saveAs').length, 2)
 
@@ -165,7 +165,7 @@ test('GitLab self-hosted validates URL, masks token input, exports clean preset 
   const fixBtn = view.find({ role: 'button', text: 'Fix / Setup Now' })
   assert.ok(fixBtn)
   await view.press(fixBtn!)
-  assert.equal(view.find({ role: 'tablist' })?.props.value, 'group_ui')
+  assert.equal(view.find({ role: 'button', text: '2. UI & Plugins' })?.props.variant, 'solid')
 
   // Group-level No skips items immediately
   await view.press({ text: 'No, skip' })
