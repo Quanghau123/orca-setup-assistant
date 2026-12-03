@@ -526,7 +526,6 @@ export function buildCurrentMachinePresetPreview(
     if (def.groupId === 'ui_plugins') uiPlugins.push(def.presetTag)
     else if (def.groupId === 'cli_tools') cliTools.push(def.presetTag)
     else if (def.kind === 'ai_agent') aiAgents.push(def.presetTag)
-    else if (def.kind === 'ai_package') skills.push(def.presetTag)
     else if (def.kind === 'orca_connector') connectors.push(def.presetTag)
   }
 

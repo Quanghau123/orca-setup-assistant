@@ -56,9 +56,7 @@ const ALLOWED_CLI_TOOLS = new Set(
 const ALLOWED_AI_AGENTS = new Set(
   CATALOG_ITEMS.filter((i) => i.groupId === 'ai_agents' && i.kind === 'ai_agent').map((i) => i.presetTag)
 )
-const ALLOWED_SKILLS = new Set(
-  CATALOG_ITEMS.filter((i) => i.kind === 'ai_package').map((i) => i.presetTag)
-)
+const ALLOWED_SKILLS = new Set<string>()
 const ALLOWED_VOICE_MODELS = new Set(['whisper-tiny', 'silero-vad', 'whisper-tiny+silero-vad'])
 const ALLOWED_CONNECTORS = new Set(
   CATALOG_ITEMS.filter((i) => i.kind === 'orca_connector').map((i) => i.presetTag)

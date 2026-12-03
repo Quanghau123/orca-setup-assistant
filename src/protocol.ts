@@ -33,7 +33,6 @@ export type ItemId =
   | 'ai.claude'
   | 'ai.codex'
   | 'ai.agy'
-  | 'ai.aiagent'
   | 'bot.gengar-soul'
   | 'voice.local-models'
   | 'connector.github'
@@ -45,7 +44,6 @@ export type ItemKind =
   | 'orca_plugin'
   | 'cli_tool'
   | 'ai_agent'
-  | 'ai_package'
   | 'bot_template'
   | 'voice_model'
   | 'orca_connector'
@@ -354,14 +352,6 @@ export const CATALOG_ITEMS: readonly CatalogItemDef[] = [
     hasGuide: true,
     binaryNames: ['agy'],
     presetTag: 'agy'
-  },
-  {
-    id: 'ai.aiagent',
-    groupId: 'ai_agents',
-    kind: 'ai_package',
-    requiresAuth: false,
-    hasGuide: true,
-    presetTag: 'aiagent'
   },
   // Group 4: Bot Template, Voice & Orca Connectors
   {

@@ -48,7 +48,7 @@ test('scrubSecrets and sanitizeDiagnosticReport strip all tokens and usernames',
     workspaces: [],
     selectedWorkspaceId: null,
     effectiveWorkspaceId: null,
-    summaryCounts: { total: 22, completed: 0, skipped: 0, error: 1, notStarted: 21, progressPercent: 0 },
+    summaryCounts: { total: 21, completed: 0, skipped: 0, error: 1, notStarted: 20, progressPercent: 0 },
     lastScanAt: 1000,
     lastNotice: null
   }

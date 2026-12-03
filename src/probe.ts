@@ -136,11 +136,6 @@ export function getInstallSpec(
       win32: 'winget search Antigravity || echo "Install Antigravity IDE from your team portal"',
       darwin: 'echo "Install Antigravity IDE/CLI from your team portal"',
       linux: 'echo "Install Antigravity IDE/CLI from your team portal"'
-    },
-    'ai.aiagent': {
-      win32: 'agy plugin list || echo "Install AIAgent into ~/.gemini/config/plugins/aiagent"',
-      darwin: 'agy plugin list || echo "Install AIAgent into ~/.gemini/config/plugins/aiagent"',
-      linux: 'agy plugin list || echo "Install AIAgent into ~/.gemini/config/plugins/aiagent"'
     }
   }
 
@@ -531,21 +526,6 @@ async function probeItemWithContext(
       detectedVersion: versionLabel,
       resolvedBinaryPath: located.resolvedPath,
       noteCode: needsShellRestart ? 'hint.open_new_terminal' : null
-    }
-  }
-
-  if (def.id === 'ai.aiagent') {
-    const aiagentRoot = join(home, '.gemini', 'config', 'plugins', 'aiagent')
-    const hasAgentsMd = fileExists(join(aiagentRoot, 'AGENTS.md'))
-    const hasSkillsDir = fileExists(join(aiagentRoot, 'skills'))
-    if (!hasAgentsMd && !hasSkillsDir) return baseResult
-    return {
-      ...baseResult,
-      detectedPresent: true,
-      pathReady: true,
-      authReady: true,
-      detectedVersion: 'installed',
-      resolvedBinaryPath: aiagentRoot
     }
   }
 
