@@ -1,0 +1,63 @@
+{
+  "manifestVersion": 2,
+  "id": "setup-assistant",
+  "name": "Setup Assistant",
+  "version": "0.1.0",
+  "description": "Guided bilingual (VI/EN) setup wizard for new Orca machines (Windows/macOS/Linux): clean preset export/import, GitLab & CLI 3-stage setup, real verification, and sanitized diagnostics.",
+  "author": {
+    "name": "Quanghau123",
+    "url": "https://github.com/Quanghau123"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/Quanghau123/orca-setup-assistant",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "setup-assistant",
+        "title": "Setup Assistant",
+        "icon": "wrench",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "scan-all",
+        "title": "Setup Assistant: Scan Machine Environment"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "setup-status",
+        "text": "Setup: Ready",
+        "icon": "wrench",
+        "tone": "neutral",
+        "tooltip": "Setup Assistant — Guided setup wizard for new machines",
+        "command": "scan-all"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "notifications:show"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "terminal:send"
+    }
+  ]
+}
