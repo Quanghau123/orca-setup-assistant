@@ -7,6 +7,7 @@ import {
   type GroupId,
   type ItemId,
   type LanguageCode,
+  type PluginApprovalPrompt,
   type PresetExportPreview,
   type PresetParseResult,
   type SetupSnapshot,
@@ -29,6 +30,7 @@ export const importParseResultAtom = atom<PresetParseResult | null>(null)
 export const exportPreviewAtom = atom<PresetExportPreview | null>(null)
 export const gitlabTestResultAtom = atom<GitLabTestResult | null>(null)
 export const diagnosticReportAtom = atom<DiagnosticReport | null>(null)
+export const pluginApprovalAtom = atom<PluginApprovalPrompt | null>(null)
 
 function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -90,6 +92,7 @@ export async function navigateToStep(step: WizardStep): Promise<void> {
   const current = read(snapshotAtom)
   if (!current?.language && step !== 'language') return
   set(ephemeralGitLabTokenAtom, '')
+  set(pluginApprovalAtom, null)
   await runBusyAction(async () => {
     const snap = await plugin.request('setup.setStep', { step })
     applySnapshotToAtoms(snap)
@@ -136,6 +139,23 @@ export async function installItemAction(
     const res = await plugin.request('setup.installItem', { itemId, mode })
     applySnapshotToAtoms(res.snapshot)
     setBanner(res.launched ? 'accent' : 'warning', res.message)
+  })
+}
+
+export async function installOrcaPluginAction(
+  itemId: ItemId,
+  approveFingerprint?: string
+): Promise<void> {
+  await runBusyAction(async () => {
+    const res = await plugin.request('setup.installOrcaPlugin', { itemId, approveFingerprint })
+    applySnapshotToAtoms(res.snapshot)
+    if (res.status === 'approval_required' && res.approval) {
+      set(pluginApprovalAtom, res.approval)
+      setBanner('warning', res.message)
+      return
+    }
+    set(pluginApprovalAtom, null)
+    setBanner(res.ok ? 'success' : 'danger', res.message)
   })
 }
 

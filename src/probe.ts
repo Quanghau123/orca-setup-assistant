@@ -63,18 +63,26 @@ export function getInstallSpec(
   gitlabHostUrl: string = 'https://gitlab.com'
 ): InstallSpec {
   const host = extractHostname(gitlabHostUrl)
+  const winRefreshPath =
+    "$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')"
 
   if (mode === 'oauth') {
     if (itemId === 'tool.glab') {
       return {
-        command: `glab auth login --hostname ${host}`,
+        command:
+          platform === 'win32'
+            ? `powershell -NoProfile -Command "${winRefreshPath}; glab auth login --hostname ${host}"`
+            : `glab auth login --hostname ${host}`,
         requiresInteractiveTerminal: true,
         noteKey: null
       }
     }
     if (itemId === 'tool.gh') {
       return {
-        command: 'gh auth login',
+        command:
+          platform === 'win32'
+            ? `powershell -NoProfile -Command "${winRefreshPath}; gh auth login"`
+            : 'gh auth login',
         requiresInteractiveTerminal: true,
         noteKey: null
       }
@@ -83,14 +91,15 @@ export function getInstallSpec(
 
   const def = CATALOG_ITEM_MAP[itemId]
   if (def.kind === 'orca_plugin' && def.pluginKey) {
-    const installRef =
-      itemId === 'plugin.openvpn-auto'
-        ? 'https://github.com/Quanghau123/orca-openvpn-auto.git'
-        : itemId === 'plugin.vps-manager'
-          ? 'https://github.com/Quanghau123/orca-vps-manager.git'
-          : def.pluginKey
+    const communityCatalogIds = new Set<ItemId>([
+      'ui.vietnamese',
+      'plugin.git-control',
+      'plugin.openvpn-auto',
+      'plugin.vps-manager'
+    ])
+    const catalogFlag = communityCatalogIds.has(itemId) ? ' --catalog community' : ''
     return {
-      command: `orca plugin install ${installRef}`,
+      command: `orca plugin install ${def.pluginKey}${catalogFlag}`,
       requiresInteractiveTerminal: true,
       noteKey: 'hint.run_admin_or_terminal'
     }
@@ -98,44 +107,44 @@ export function getInstallSpec(
 
   const table: Partial<Record<ItemId, Record<'win32' | 'darwin' | 'linux', string>>> = {
     'tool.git': {
-      win32: 'winget install --id Git.Git -e --source winget',
+      win32: 'winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements',
       darwin: 'brew install git',
       linux: 'sudo apt-get update && sudo apt-get install -y git'
     },
     'tool.gh': {
-      win32: 'winget install --id GitHub.cli -e --source winget',
+      win32: 'winget install --id GitHub.cli -e --source winget --accept-package-agreements --accept-source-agreements',
       darwin: 'brew install gh',
       linux: 'sudo apt-get update && sudo apt-get install -y gh'
     },
     'tool.glab': {
-      win32: 'winget install --id GLab.GLab -e --source winget',
+      win32: 'winget install --id GLab.GLab -e --source winget --accept-package-agreements --accept-source-agreements',
       darwin: 'brew install glab',
       linux: 'sudo apt-get update && sudo apt-get install -y glab'
     },
     'tool.node': {
-      win32: 'winget install --id OpenJS.NodeJS.LTS -e --source winget',
+      win32: 'winget install --id OpenJS.NodeJS.LTS -e --source winget --accept-package-agreements --accept-source-agreements',
       darwin: 'brew install node',
       linux: 'sudo apt-get update && sudo apt-get install -y nodejs npm'
     },
     'tool.python': {
-      win32: 'winget install --id Python.Python.3.12 -e --source winget',
+      win32: 'winget install --id Python.Python.3.12 -e --source winget --accept-package-agreements --accept-source-agreements',
       darwin: 'brew install python',
       linux: 'sudo apt-get update && sudo apt-get install -y python3 python3-pip'
     },
     'ai.claude': {
-      win32: 'npm install -g @anthropic-ai/claude-code',
+      win32: `powershell -NoProfile -Command "${winRefreshPath}; npm install -g @anthropic-ai/claude-code"`,
       darwin: 'npm install -g @anthropic-ai/claude-code',
       linux: 'npm install -g @anthropic-ai/claude-code'
     },
     'ai.codex': {
-      win32: 'npm install -g @openai/codex',
+      win32: `powershell -NoProfile -Command "${winRefreshPath}; npm install -g @openai/codex"`,
       darwin: 'npm install -g @openai/codex',
       linux: 'npm install -g @openai/codex'
     },
     'ai.agy': {
-      win32: 'winget search Antigravity || echo "Install Antigravity IDE from your team portal"',
-      darwin: 'echo "Install Antigravity IDE/CLI from your team portal"',
-      linux: 'echo "Install Antigravity IDE/CLI from your team portal"'
+      win32: 'echo "Download & install Antigravity IDE/CLI from https://antigravity.google"',
+      darwin: 'echo "Download & install Antigravity IDE/CLI from https://antigravity.google"',
+      linux: 'echo "Download & install Antigravity IDE/CLI from https://antigravity.google"'
     }
   }
 
@@ -175,13 +184,13 @@ function scoreOrcaCliCandidate(candidate: string, platform: NodeJS.Platform): nu
   return 1
 }
 
-function buildOrcaCliEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function buildOrcaCliEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const next = { ...env }
   delete next.ELECTRON_RUN_AS_NODE
   return next
 }
 
-async function resolveOrcaCli(
+export async function resolveOrcaCli(
   platform: NodeJS.Platform,
   envCtx: { env: NodeJS.ProcessEnv; processPath: string; freshUserPath: string },
   run: NonNullable<ProbeDeps['execFileAsync']>,
@@ -224,7 +233,7 @@ async function resolveOrcaCli(
   return 'orca'
 }
 
-async function runResolvedCommand(
+export async function runResolvedCommand(
   run: NonNullable<ProbeDeps['execFileAsync']>,
   commandPath: string,
   args: readonly string[],

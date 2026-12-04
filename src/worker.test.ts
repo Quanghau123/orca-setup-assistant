@@ -233,3 +233,131 @@ test('markErrorAndSkip saves error state and verifyItem recovers to completed on
   assert.equal(okSnap.state.items['tool.gh'].lastErrorMessage, null)
   await worker.deactivate()
 })
+
+test('installOrcaPlugin falls back to GitHub repo and handles approval_required -> approve flow', async () => {
+  const host = mockHost()
+  const calls: string[][] = []
+  let installed = false
+
+  const worker = await mountWorker(
+    {
+      default: createWorker({
+        platform: 'win32',
+        now: () => 5000,
+        scanAll: async () => makeProbes(),
+        probeDeps: {
+          platform: 'win32',
+          env: { PATH: 'C:\\Windows\\System32' },
+          execFileAsync: async (file, args) => {
+            if (file === 'where.exe') {
+              return { ok: true, code: 0, stdout: 'C:\\Orca\\resources\\bin\\orca.exe\n', stderr: '', timedOut: false }
+            }
+            if (args[0] === 'plugin' && args[1] === 'list') {
+              return {
+                ok: true,
+                code: 0,
+                stdout: JSON.stringify({
+                  ok: true,
+                  result: {
+                    plugins: installed
+                      ? [{ pluginKey: 'satangbudsai.git-control', version: '0.13.0', status: 'running' }]
+                      : []
+                  }
+                }),
+                stderr: '',
+                timedOut: false
+              }
+            }
+            if (args[0] === 'plugin' && args[1] === 'install') {
+              calls.push([...args])
+              if (args.includes('--catalog')) {
+                return {
+                  ok: false,
+                  code: 1,
+                  stdout: JSON.stringify({ ok: false, error: { code: 'catalog_not_found', message: 'Catalog not added' } }),
+                  stderr: '',
+                  timedOut: false
+                }
+              }
+              if (!args.includes('--approve')) {
+                return {
+                  ok: false,
+                  code: 3,
+                  stdout: JSON.stringify({
+                    ok: false,
+                    error: {
+                      code: 'approval_required',
+                      message: 'Needs approval',
+                      data: {
+                        pluginKey: 'satangbudsai.git-control',
+                        name: 'Git Control',
+                        version: '0.13.0',
+                        approvalFingerprint: 'ap1-testfp',
+                        grants: {
+                          executionDescription: 'Runs worker code',
+                          capabilities: [{ kind: 'workspace:read', description: 'Read workspaces' }]
+                        },
+                        source: { publisher: 'satangbudsai', repository: 'github.com/satangbudsai/orca-git-extension' }
+                      }
+                    }
+                  }),
+                  stderr: '',
+                  timedOut: false
+                }
+              }
+              installed = true
+              return { ok: true, code: 0, stdout: JSON.stringify({ ok: true }), stderr: '', timedOut: false }
+            }
+            return { ok: false, code: 1, stdout: '', stderr: '', timedOut: false }
+          }
+        }
+      })
+    },
+    { host }
+  )
+
+  await worker.request('setup.setLanguage', { language: 'en' })
+  const promptRes = await worker.request('setup.installOrcaPlugin', { itemId: 'plugin.git-control' })
+  assert.equal(promptRes.ok, false)
+  assert.equal(promptRes.status, 'approval_required')
+  assert.equal(promptRes.approval?.fingerprint, 'ap1-testfp')
+  assert.equal(promptRes.approval?.targetRef, 'satangbudsai/orca-git-extension')
+
+  const doneRes = await worker.request('setup.installOrcaPlugin', {
+    itemId: 'plugin.git-control',
+    approveFingerprint: 'ap1-testfp'
+  })
+  assert.equal(doneRes.ok, true)
+  assert.equal(doneRes.status, 'installed')
+  assert.equal(doneRes.snapshot.state.items['plugin.git-control'].status, 'completed')
+  assert.ok(calls.some((c) => c.includes('--approve') && c.includes('ap1-testfp')))
+  await worker.deactivate()
+})
+
+test('installItem falls back to external OS terminal when no Orca workspace is open', async () => {
+  const host = mockHost()
+  const launchedCmds: string[] = []
+
+  const worker = await mountWorker(
+    {
+      default: createWorker({
+        platform: 'win32',
+        now: () => 6000,
+        scanAll: async () => makeProbes(),
+        launchExternalTerminal: async (cmd) => {
+          launchedCmds.push(cmd)
+          return true
+        }
+      })
+    },
+    { host }
+  )
+
+  await worker.request('setup.setLanguage', { language: 'vi' })
+  const res = await worker.request('setup.installItem', { itemId: 'tool.git', mode: 'package' })
+  assert.equal(res.launched, true)
+  assert.equal(res.terminalId, null)
+  assert.equal(launchedCmds.length, 1)
+  assert.ok(launchedCmds[0].includes('--accept-package-agreements'))
+  await worker.deactivate()
+})

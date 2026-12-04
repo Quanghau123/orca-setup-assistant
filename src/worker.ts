@@ -30,6 +30,7 @@ import {
 import { compactDiagnosticError, sanitizeDiagnosticReport } from './sanitize'
 import {
   buildCurrentMachinePresetPreview,
+  installOrcaPluginWithApproval,
   launchInteractiveInstall,
   pickEffectiveWorkspaceId,
   pickPresetSystemFile,
@@ -577,12 +578,73 @@ export function createWorker(deps: WorkerDeps = {}): (orca: OrcaWorkerApi) => Pr
         state.gitlabConfig.hostUrl,
         selectedWs,
         activeLang,
-        platform
+        platform,
+        deps
       )
       lastNotice = launchRes.message
       const preset = await loadPreset()
       const snapshot = await emitSnapshot(await buildSnapshot(language, state, preset))
       return { snapshot, ...launchRes }
+    })
+
+    orca.panels.handle('setup.installOrcaPlugin', async ({ itemId, approveFingerprint }) => {
+      const language = await loadLanguage()
+      const activeLang = language ?? 'en'
+      let state = await loadState(language)
+      const res = await installOrcaPluginWithApproval(itemId, approveFingerprint, activeLang, deps)
+
+      if (res.ok && res.probe) {
+        if (!probesCache) {
+          probesCache = emptyProbesMap(getNow())
+        }
+        probesCache[itemId] = res.probe
+        if (isProbeVerifiedComplete(res.probe)) {
+          state = {
+            ...state,
+            items: {
+              ...state.items,
+              [itemId]: {
+                ...state.items[itemId],
+                userChoice: 'yes',
+                status: 'completed',
+                lastErrorCode: null,
+                lastErrorMessage: null,
+                remediationHintKey: null,
+                verifiedAt: getNow()
+              }
+            },
+            updatedAt: getNow()
+          }
+          await saveState(state)
+        }
+      } else if (res.status === 'error') {
+        state = {
+          ...state,
+          items: {
+            ...state.items,
+            [itemId]: {
+              ...state.items[itemId],
+              status: 'error',
+              lastErrorCode: 'plugin_install_failed',
+              lastErrorMessage: res.message,
+              remediationHintKey: 'hint.run_admin_or_terminal'
+            }
+          },
+          updatedAt: getNow()
+        }
+        await saveState(state)
+      }
+
+      lastNotice = res.message
+      const preset = await loadPreset()
+      const snapshot = await emitSnapshot(await buildSnapshot(language, state, preset))
+      return {
+        ok: res.ok,
+        status: res.status,
+        snapshot,
+        message: res.message,
+        approval: res.approval
+      }
     })
 
     orca.panels.handle('setup.applyPathFix', async ({ itemId }) => {

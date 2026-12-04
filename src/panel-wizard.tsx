@@ -32,6 +32,7 @@ import {
   importJsonAtom,
   importParseResultAtom,
   installItemAction,
+  installOrcaPluginAction,
   loadExportPreviewAction,
   loginGitLabWithTokenAction,
   markErrorAndSkipAction,
@@ -39,6 +40,7 @@ import {
   parsePresetTextAction,
   pendingLangAtom,
   pickPresetFileAction,
+  pluginApprovalAtom,
   savePresetExportAction,
   scaffoldBotSoulAction,
   selectPresetSourceAction,
@@ -449,6 +451,8 @@ function renderCatalogItemCard(
   const item = snapshot.state.items[def.id]
   const probe = snapshot.probes[def.id]
   const isSkipped = item.status === 'skipped' || item.userChoice === 'no'
+  const approval = read(pluginApprovalAtom)
+  const pendingApproval = approval?.itemId === def.id ? approval : null
 
   return (
     <Box key={def.id} direction="column" gap="xs" padding="sm" border radius="md" background="card">
@@ -528,11 +532,17 @@ function renderCatalogItemCard(
                     size="xs"
                     variant="solid"
                     tone="accent"
-                    icon="terminal"
+                    icon={def.kind === 'orca_plugin' ? 'package' : 'terminal'}
                     disabled={busy}
-                    onPress={() => installItemAction(def.id, 'package')}
+                    onPress={() =>
+                      def.kind === 'orca_plugin'
+                        ? installOrcaPluginAction(def.id)
+                        : installItemAction(def.id, 'package')
+                    }
                   >
-                    {t(lang, 'btnInstallInTerminal')}
+                    {def.kind === 'orca_plugin'
+                      ? t(lang, 'btnInstallPlugin')
+                      : t(lang, 'btnInstallInTerminal')}
                   </Button>
                 ) : null}
 
@@ -575,6 +585,46 @@ function renderCatalogItemCard(
 
               {probe?.installCommandHint && !probe.detectedPresent && def.kind !== 'orca_connector' && def.kind !== 'voice_model' && def.kind !== 'bot_template' ? (
                 <Code>{probe.installCommandHint}</Code>
+              ) : null}
+
+              {pendingApproval ? (
+                <Callout tone="warning" title={t(lang, 'pluginApprovalTitle')}>
+                  <Stack gap="xs">
+                    <Text size="xs">
+                      {t(lang, 'pluginApprovalDesc', {
+                        publisher: pendingApproval.publisher,
+                        source: pendingApproval.sourceLabel
+                      })}
+                    </Text>
+                    {pendingApproval.grantsSummary.map((grant, idx) => (
+                      <Text key={`${pendingApproval.itemId}-g-${idx}`} size="xs" muted>
+                        • {grant}
+                      </Text>
+                    ))}
+                    <Row gap="xs" wrap>
+                      <Button
+                        size="xs"
+                        variant="solid"
+                        tone="accent"
+                        icon="check"
+                        disabled={busy}
+                        onPress={() =>
+                          installOrcaPluginAction(pendingApproval.itemId, pendingApproval.fingerprint)
+                        }
+                      >
+                        {t(lang, 'pluginApprovalBtn')}
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={busy}
+                        onPress={() => set(pluginApprovalAtom, null)}
+                      >
+                        {t(lang, 'pluginApprovalCancel')}
+                      </Button>
+                    </Row>
+                  </Stack>
+                </Callout>
               ) : null}
 
               {item.status === 'error' ? (

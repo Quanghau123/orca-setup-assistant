@@ -207,7 +207,15 @@ const VI = {
   diagSectionDesc: 'Tệp báo cáo đã tự động xóa bỏ mọi token, mật khẩu và tên người dùng trên đường dẫn máy để an toàn khi gửi cho đồng nghiệp hỗ trợ.',
   diagExportBtn: 'Xuất báo cáo kiểm tra (.md)',
   diagSavedMsg: 'Đã xuất báo cáo chẩn đoán sạch.',
-  diagCancelledMsg: 'Đã hủy xuất báo cáo chẩn đoán.'
+  diagCancelledMsg: 'Đã hủy xuất báo cáo chẩn đoán.',
+  btnInstallPlugin: 'Cài đặt Plugin',
+  pluginApprovalTitle: 'Xác nhận cấp quyền Plugin',
+  pluginApprovalDesc: 'Plugin này chạy code trên máy bạn ({publisher} · {source}). Kiểm tra quyền bên dưới rồi bấm xác nhận để cài:',
+  pluginApprovalBtn: 'Xác nhận quyền & Cài đặt',
+  pluginApprovalCancel: 'Hủy',
+  pluginInstallOk: 'Đã cài đặt và bật {name} thành công.',
+  pluginInstallFailed: 'Không thể cài plugin: {detail}',
+  externalTerminalLaunchedNotice: 'Đã mở cửa sổ Terminal ngoài để cài đặt (chưa có workspace Orca đang mở). Hoàn tất xong hãy bấm "Kiểm tra lại ngay".'
 } as const
 
 export type I18nKey = keyof typeof VI
@@ -406,7 +414,15 @@ const EN: Record<I18nKey, string> = {
   diagSectionDesc: 'Tokens, passwords, and local usernames in paths are automatically stripped so this report is safe to share.',
   diagExportBtn: 'Export Diagnostic Report (.md)',
   diagSavedMsg: 'Sanitized diagnostic report exported.',
-  diagCancelledMsg: 'Diagnostic report export cancelled.'
+  diagCancelledMsg: 'Diagnostic report export cancelled.',
+  btnInstallPlugin: 'Install Plugin',
+  pluginApprovalTitle: 'Confirm Plugin Permissions',
+  pluginApprovalDesc: 'This plugin runs local code on your machine ({publisher} · {source}). Review permissions below and confirm to install:',
+  pluginApprovalBtn: 'Approve & Install',
+  pluginApprovalCancel: 'Cancel',
+  pluginInstallOk: 'Installed and enabled {name}.',
+  pluginInstallFailed: 'Could not install plugin: {detail}',
+  externalTerminalLaunchedNotice: 'Opened an external terminal for installation (no Orca workspace open). Click "Verify Now" once done.'
 }
 
 /**

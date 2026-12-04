@@ -527,6 +527,18 @@ export function computeSummaryCounts(items: Readonly<Record<ItemId, StoredItemSt
   return { total, completed, skipped, error, notStarted, progressPercent }
 }
 
+export type PluginApprovalPrompt = {
+  itemId: ItemId
+  pluginKey: string
+  name: string
+  version: string
+  fingerprint: string
+  publisher: string
+  sourceLabel: string
+  grantsSummary: string[]
+  targetRef: string
+}
+
 declare module 'orca' {
   interface PluginRequests {
     'setup.getSnapshot': { output: SetupSnapshot }
@@ -555,6 +567,16 @@ declare module 'orca' {
         terminalId: string | null
         command: string
         message: string
+      }
+    }
+    'setup.installOrcaPlugin': {
+      input: { itemId: ItemId; approveFingerprint?: string }
+      output: {
+        ok: boolean
+        status: 'installed' | 'approval_required' | 'error'
+        snapshot: SetupSnapshot
+        message: string
+        approval?: PluginApprovalPrompt
       }
     }
     'setup.applyPathFix': {

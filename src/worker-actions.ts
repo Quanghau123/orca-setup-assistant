@@ -3,16 +3,19 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { t } from './i18n'
-import { buildCombinedProbeEnv, type ExecResult } from './path-helper'
+import { itemTitle, t } from './i18n'
+import { buildCombinedProbeEnv, defaultExecFileAsync, type ExecResult } from './path-helper'
 import {
   buildPresetExportPreview,
   DEFAULT_BOT_SOUL_TEMPLATE,
   sanitizeSoulMd
 } from './preset'
 import {
+  buildOrcaCliEnv,
   getInstallSpec,
   isProbeVerifiedComplete,
+  resolveOrcaCli,
+  runResolvedCommand,
   verifySingleItem,
   type ProbeDeps
 } from './probe'
@@ -24,6 +27,7 @@ import {
   type GitLabTestResult,
   type ItemId,
   type LanguageCode,
+  type PluginApprovalPrompt,
   type PresetExportPreview,
   type ProbeItemResult,
   type SetupPresetV1,
@@ -52,6 +56,7 @@ export type ActionDeps = {
   writeFileSync?: (path: string, data: string, encoding: 'utf8') => void
   homedir?: () => string
   probeDeps?: ProbeDeps
+  launchExternalTerminal?: (command: string, platform: NodeJS.Platform) => Promise<boolean>
 }
 
 /**
@@ -416,8 +421,216 @@ export function pickEffectiveWorkspaceId(
 }
 
 /**
- * Opens an interactive Orca terminal tab to run OS package install or OAuth login.
- * Formula: Resolve local workspace -> lookup OS command via getInstallSpec -> terminal.create.
+ * Opens an interactive OS terminal window outside Orca when no workspace is open.
+ * Formula: Spawn platform terminal (cmd+powershell EncodedCommand / osascript / x-terminal-emulator).
+ * Warning: Never throws; returns false when OS terminal launcher is unavailable.
+ */
+export function defaultLaunchExternalTerminal(
+  command: string,
+  platform: NodeJS.Platform = process.platform
+): Promise<boolean> {
+  if (platform === 'win32') {
+    const encoded = Buffer.from(command, 'utf16le').toString('base64')
+    return new Promise((resolve) => {
+      execFile(
+        'cmd.exe',
+        ['/c', 'start', 'Orca Setup', 'powershell.exe', '-NoExit', '-EncodedCommand', encoded],
+        { timeout: 8000, windowsHide: true },
+        (err) => resolve(!err)
+      )
+    })
+  }
+  if (platform === 'darwin') {
+    const escaped = command.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+    const script = `tell application "Terminal"\nactivate\ndo script "${escaped}"\nend tell`
+    return new Promise((resolve) => {
+      execFile('osascript', ['-e', script], { timeout: 8000 }, (err) => resolve(!err))
+    })
+  }
+  return new Promise((resolve) => {
+    execFile(
+      'x-terminal-emulator',
+      ['-e', 'sh', '-lc', `${command}; exec bash`],
+      { timeout: 8000 },
+      (err) => resolve(!err)
+    )
+  })
+}
+
+const ORCA_PLUGIN_SOURCES: Partial<
+  Record<ItemId, { pluginKey: string; catalog: 'official' | 'community'; fallbackRepo: string }>
+> = {
+  'ui.vietnamese': {
+    pluginKey: 'dohaidang.vietnamese',
+    catalog: 'community',
+    fallbackRepo: 'dohaidang/orca-vietnamese-plugin'
+  },
+  'ui.github-theme': {
+    pluginKey: 'stablyai.orca-github-vscode-theme',
+    catalog: 'official',
+    fallbackRepo: 'stablyai/orca-github-vscode-theme'
+  },
+  'ui.vscode-themes': {
+    pluginKey: 'stablyai.orca-vscode-default-themes',
+    catalog: 'official',
+    fallbackRepo: 'stablyai/orca-vscode-default-themes'
+  },
+  'plugin.git-control': {
+    pluginKey: 'satangbudsai.git-control',
+    catalog: 'community',
+    fallbackRepo: 'satangbudsai/orca-git-extension'
+  },
+  'plugin.excalidraw': {
+    pluginKey: 'stablyai.orca-excalidraw',
+    catalog: 'official',
+    fallbackRepo: 'stablyai/orca-excalidraw'
+  },
+  'plugin.openvpn-auto': {
+    pluginKey: 'quanghau123.openvpn-auto',
+    catalog: 'community',
+    fallbackRepo: 'Quanghau123/orca-openvpn-auto'
+  },
+  'plugin.vps-manager': {
+    pluginKey: 'quanghau123.vps-manager',
+    catalog: 'community',
+    fallbackRepo: 'Quanghau123/orca-vps-manager'
+  }
+}
+
+function parseJsonObjectSafe(raw: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== 'object' || parsed === null) return null
+    return parsed as Record<string, unknown>
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Installs an Orca plugin via Orca CLI with explicit user-confirmed approval when required.
+ * Formula: Try catalog install -> fallback to GitHub owner/repo if catalog missing -> return approval_required prompt or verify.
+ * Warning: Never passes --approve unless explicitly supplied by the user clicking Approve & Install.
+ */
+export async function installOrcaPluginWithApproval(
+  itemId: ItemId,
+  approveFingerprint: string | undefined,
+  lang: LanguageCode,
+  deps: ActionDeps = {}
+): Promise<{
+  ok: boolean
+  status: 'installed' | 'approval_required' | 'error'
+  probe: ProbeItemResult | null
+  message: string
+  approval?: PluginApprovalPrompt
+}> {
+  const src = ORCA_PLUGIN_SOURCES[itemId]
+  if (!src) {
+    return {
+      ok: false,
+      status: 'error',
+      probe: null,
+      message: t(lang, 'pluginInstallFailed', { detail: 'Unsupported plugin item' })
+    }
+  }
+
+  const platform = deps.platform ?? process.platform
+  const run = deps.probeDeps?.execFileAsync ?? defaultExecFileAsync
+  const fileExists = deps.existsSync ?? existsSync
+  const envCtx = await buildCombinedProbeEnv(deps.probeDeps)
+  const orcaBin = await resolveOrcaCli(platform, envCtx, run, fileExists)
+  const cliEnv = buildOrcaCliEnv(envCtx.env)
+
+  const runInstall = async (target: string, withCatalog: boolean) => {
+    const args = ['plugin', 'install', target]
+    if (withCatalog) args.push('--catalog', src.catalog)
+    args.push('--json')
+    if (approveFingerprint) args.push('--approve', approveFingerprint)
+    return runResolvedCommand(run, orcaBin, args, platform, { timeout: 45_000, env: cliEnv })
+  }
+
+  let targetUsed = src.pluginKey
+  let res = await runInstall(src.pluginKey, true)
+  let parsed = parseJsonObjectSafe(res.stdout)
+
+  const errObj = parsed?.error as Record<string, unknown> | undefined
+  const errCode = typeof errObj?.code === 'string' ? errObj.code : ''
+  if (!res.ok && errCode !== 'approval_required') {
+    targetUsed = src.fallbackRepo
+    res = await runInstall(src.fallbackRepo, false)
+    parsed = parseJsonObjectSafe(res.stdout)
+  }
+
+  if (parsed?.ok === true) {
+    const verified = await verifySingleItem(itemId, 'https://gitlab.com', deps.probeDeps)
+    const defTitle = itemTitle(lang, itemId)
+    return {
+      ok: true,
+      status: 'installed',
+      probe: verified,
+      message: t(lang, 'pluginInstallOk', { name: defTitle })
+    }
+  }
+
+  const finalErr = parsed?.error as Record<string, unknown> | undefined
+  const finalCode = typeof finalErr?.code === 'string' ? finalErr.code : ''
+  if (finalCode === 'approval_required') {
+    const data = (finalErr?.data ?? {}) as Record<string, unknown>
+    const grants = (data.grants ?? {}) as Record<string, unknown>
+    const caps = Array.isArray(grants.capabilities)
+      ? grants.capabilities
+          .filter((c): c is Record<string, unknown> => typeof c === 'object' && c !== null)
+          .map((c) => (typeof c.description === 'string' ? c.description : String(c.kind ?? '')))
+          .filter(Boolean)
+      : []
+    const execDesc = typeof grants.executionDescription === 'string' ? grants.executionDescription : ''
+    const grantsSummary = execDesc ? [execDesc, ...caps] : caps
+    const sourceObj = (data.source ?? {}) as Record<string, unknown>
+    const publisher =
+      typeof sourceObj.publisher === 'string' ? sourceObj.publisher : src.pluginKey.split('.')[0]
+    const sourceLabel =
+      typeof sourceObj.repository === 'string' ? sourceObj.repository : targetUsed
+    const fingerprint =
+      typeof data.approvalFingerprint === 'string' ? data.approvalFingerprint : ''
+    const pluginName = typeof data.name === 'string' ? data.name : src.pluginKey
+    const version = typeof data.version === 'string' ? data.version : ''
+
+    return {
+      ok: false,
+      status: 'approval_required',
+      probe: null,
+      message: t(lang, 'pluginApprovalTitle'),
+      approval: {
+        itemId,
+        pluginKey: src.pluginKey,
+        name: pluginName,
+        version,
+        fingerprint,
+        publisher,
+        sourceLabel,
+        grantsSummary,
+        targetRef: targetUsed
+      }
+    }
+  }
+
+  const rawDetail =
+    (typeof finalErr?.message === 'string' ? finalErr.message : '') ||
+    res.stderr ||
+    res.stdout ||
+    'Unknown install error'
+  const cleanDetail = compactDiagnosticError(rawDetail, 2) ?? 'Install failed'
+  return {
+    ok: false,
+    status: 'error',
+    probe: null,
+    message: t(lang, 'pluginInstallFailed', { detail: cleanDetail })
+  }
+}
+
+/**
+ * Opens an interactive terminal tab (or external OS terminal when no workspace is open).
+ * Formula: Resolve local workspace -> try terminal.create -> fallback to external OS terminal.
  * Warning: Never runs UAC/sudo/OAuth invisibly; user observes progress and triggers Verify Now.
  */
 export async function launchInteractiveInstall(
@@ -427,42 +640,58 @@ export async function launchInteractiveInstall(
   gitlabHostUrl: string,
   selectedWorkspaceId: string | null,
   lang: LanguageCode,
-  platform: NodeJS.Platform
+  platform: NodeJS.Platform,
+  deps: ActionDeps = {}
 ): Promise<{ launched: boolean; terminalId: string | null; command: string; message: string }> {
   const spec = getInstallSpec(itemId, platform, mode, gitlabHostUrl)
   const { focusedWorkspaceId, workspaces } = await resolveLocalWorkspaces(orca)
   const workspaceId = pickEffectiveWorkspaceId(workspaces, focusedWorkspaceId, selectedWorkspaceId)
 
-  if (!workspaceId) {
-    return {
-      launched: false,
-      terminalId: null,
-      command: spec.command,
-      message: t(lang, 'noWorkspaceError')
+  if (workspaceId) {
+    const def = CATALOG_ITEM_MAP[itemId]
+    const title = `Setup: ${def.presetTag}`
+    try {
+      const created = await orca.host.call('terminal.create', {
+        workspaceId,
+        title,
+        command: spec.command
+      })
+
+      if (orca.host.has('terminal.focus')) {
+        try {
+          await orca.host.call('terminal.focus', { terminalId: created.terminalId })
+        } catch {
+          // Non-fatal if desktop focus is unavailable in headless check mode.
+        }
+      }
+
+      return {
+        launched: true,
+        terminalId: created.terminalId,
+        command: spec.command,
+        message: t(lang, 'installLaunchedNotice')
+      }
+    } catch {
+      // Fall through to external OS terminal if Orca workspace terminal creation fails.
     }
   }
 
-  const def = CATALOG_ITEM_MAP[itemId]
-  const title = `Setup: ${def.presetTag}`
-  const created = await orca.host.call('terminal.create', {
-    workspaceId,
-    title,
-    command: spec.command
-  })
-
-  if (orca.host.has('terminal.focus')) {
-    try {
-      await orca.host.call('terminal.focus', { terminalId: created.terminalId })
-    } catch {
-      // Non-fatal if desktop focus is unavailable in headless check mode.
+  const launchExternal = deps.launchExternalTerminal ?? defaultLaunchExternalTerminal
+  const externalOk = await launchExternal(spec.command, platform)
+  if (externalOk) {
+    return {
+      launched: true,
+      terminalId: null,
+      command: spec.command,
+      message: t(lang, 'externalTerminalLaunchedNotice')
     }
   }
 
   return {
-    launched: true,
-    terminalId: created.terminalId,
+    launched: false,
+    terminalId: null,
     command: spec.command,
-    message: t(lang, 'installLaunchedNotice')
+    message: t(lang, 'noWorkspaceError')
   }
 }
 
