@@ -175,3 +175,49 @@ test('GitLab self-hosted validates URL, masks token input, exports clean preset 
   assert.deepEqual(view.refusals, [])
   await view.unmount()
 })
+
+test('item Yes immediately triggers install and item No disables install controls', async () => {
+  const snap = makeSnapshot()
+  snap.language = 'en'
+  snap.state.currentStep = 'group_ui'
+  snap.state.groupDecisions.ui_plugins = 'yes'
+  const installCalls: string[] = []
+
+  const host = mockHost({
+    requests: {
+      'setup.getSnapshot': () => snap,
+      'setup.setItemDecision': ({ itemId, choice }) => {
+        snap.state.items[itemId].userChoice = choice
+        snap.state.items[itemId].status = choice === 'no' ? 'skipped' : 'not_started'
+        return structuredClone(snap)
+      },
+      'setup.installOrcaPlugin': ({ itemId }) => {
+        installCalls.push(itemId)
+        snap.state.items[itemId].status = 'completed'
+        snap.probes[itemId].detectedPresent = true
+        snap.probes[itemId].pathReady = true
+        snap.probes[itemId].authReady = true
+        return {
+          ok: true,
+          status: 'installed',
+          snapshot: structuredClone(snap),
+          message: 'Installed'
+        }
+      }
+    }
+  })
+
+  const view = await mount(panel, { host })
+  const yesButtons = view.findAll({ role: 'button', text: 'Yes' })
+  // First item in group_ui is ui.vietnamese
+  await view.press(yesButtons[0])
+  assert.deepEqual(installCalls, ['ui.vietnamese'])
+
+  const noButtons = view.findAll({ role: 'button', text: 'No' })
+  await view.press(noButtons[1])
+  assert.equal(snap.state.items['ui.github-theme'].status, 'skipped')
+
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})

@@ -2,6 +2,7 @@ import { atom, files, plugin, read, set } from 'orca'
 import { t } from './i18n'
 import {
   STEP_ORDER,
+  type CatalogItemDef,
   type DiagnosticReport,
   type GitLabTestResult,
   type GroupId,
@@ -125,9 +126,82 @@ export async function setGroupDecisionAction(groupId: GroupId, choice: 'yes' | '
 }
 
 export async function setItemDecisionAction(itemId: ItemId, choice: 'yes' | 'no'): Promise<void> {
+  if (choice === 'no') {
+    const currentApproval = read(pluginApprovalAtom)
+    if (currentApproval?.itemId === itemId) {
+      set(pluginApprovalAtom, null)
+    }
+  }
   await runBusyAction(async () => {
     const snap = await plugin.request('setup.setItemDecision', { itemId, choice })
     applySnapshotToAtoms(snap)
+  })
+}
+
+export async function chooseYesAndInstallItemAction(def: CatalogItemDef): Promise<void> {
+  await runBusyAction(async () => {
+    const snap = await plugin.request('setup.setItemDecision', { itemId: def.id, choice: 'yes' })
+    applySnapshotToAtoms(snap)
+
+    const item = snap.state.items[def.id]
+    const probe = snap.probes[def.id]
+    if (item?.status === 'completed') return
+
+    if (def.kind === 'orca_plugin') {
+      const res = await plugin.request(
+        'setup.installOrcaPlugin',
+        { itemId: def.id },
+        { timeoutMs: 90_000 }
+      )
+      applySnapshotToAtoms(res.snapshot)
+      if (res.status === 'approval_required' && res.approval) {
+        set(pluginApprovalAtom, res.approval)
+        setBanner('warning', res.message)
+        return
+      }
+      set(pluginApprovalAtom, null)
+      setBanner(res.ok ? 'success' : 'danger', res.message)
+      return
+    }
+
+    if (def.id === 'bot.gengar-soul') {
+      const res = await plugin.request('setup.scaffoldBotSoul')
+      applySnapshotToAtoms(res.snapshot)
+      setBanner('success', `${res.reason === 'created' ? 'Created' : 'Verified'}: ${res.path}`)
+      return
+    }
+
+    if (def.kind === 'voice_model' || def.kind === 'orca_connector') {
+      const verified = await plugin.request('setup.verifyItem', { itemId: def.id })
+      applySnapshotToAtoms(verified)
+      const lang = verified.language ?? 'en'
+      if (verified.state.items[def.id]?.status === 'completed') {
+        setBanner('success', `${t(lang, `item.${def.id}.title`)}: ${t(lang, 'status.completed')}`)
+      } else if (verified.state.items[def.id]?.lastErrorMessage) {
+        setBanner('warning', verified.state.items[def.id].lastErrorMessage!)
+      }
+      return
+    }
+
+    if (!probe?.detectedPresent) {
+      const res = await plugin.request('setup.installItem', { itemId: def.id, mode: 'package' })
+      applySnapshotToAtoms(res.snapshot)
+      setBanner(res.launched ? 'accent' : 'warning', res.message)
+      return
+    }
+
+    if (!probe.pathReady) {
+      const res = await plugin.request('setup.applyPathFix', { itemId: def.id })
+      applySnapshotToAtoms(res.snapshot)
+      setBanner(res.updated ? 'success' : 'accent', res.detail)
+      return
+    }
+
+    if (def.id === 'tool.gh' && !probe.authReady) {
+      const res = await plugin.request('setup.installItem', { itemId: 'tool.gh', mode: 'oauth' })
+      applySnapshotToAtoms(res.snapshot)
+      setBanner(res.launched ? 'accent' : 'warning', res.message)
+    }
   })
 }
 
@@ -147,7 +221,11 @@ export async function installOrcaPluginAction(
   approveFingerprint?: string
 ): Promise<void> {
   await runBusyAction(async () => {
-    const res = await plugin.request('setup.installOrcaPlugin', { itemId, approveFingerprint })
+    const res = await plugin.request(
+      'setup.installOrcaPlugin',
+      { itemId, approveFingerprint },
+      { timeoutMs: 90_000 }
+    )
     applySnapshotToAtoms(res.snapshot)
     if (res.status === 'approval_required' && res.approval) {
       set(pluginApprovalAtom, res.approval)

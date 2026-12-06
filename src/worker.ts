@@ -643,7 +643,7 @@ export function createWorker(deps: WorkerDeps = {}): (orca: OrcaWorkerApi) => Pr
         status: res.status,
         snapshot,
         message: res.message,
-        approval: res.approval
+        ...(res.approval ? { approval: res.approval } : {})
       }
     })
 

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "setup-assistant",
   "name": "Setup Assistant",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Guided bilingual (VI/EN) setup wizard for new Orca machines (Windows/macOS/Linux): clean preset export/import, GitLab & CLI 3-stage setup, real verification, and sanitized diagnostics.",
   "author": {
     "name": "Quanghau123",

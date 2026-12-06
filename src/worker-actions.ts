@@ -546,7 +546,7 @@ export async function installOrcaPluginWithApproval(
     if (withCatalog) args.push('--catalog', src.catalog)
     args.push('--json')
     if (approveFingerprint) args.push('--approve', approveFingerprint)
-    return runResolvedCommand(run, orcaBin, args, platform, { timeout: 45_000, env: cliEnv })
+    return runResolvedCommand(run, orcaBin, args, platform, { timeout: 60_000, env: cliEnv })
   }
 
   let targetUsed = src.pluginKey

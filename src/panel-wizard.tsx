@@ -23,6 +23,7 @@ import {
   applyImportedPresetAction,
   applyPathFixAction,
   busyAtom,
+  chooseYesAndInstallItemAction,
   confirmLanguageSelection,
   ephemeralGitLabTokenAtom,
   exportPreviewAtom,
@@ -484,7 +485,7 @@ function renderCatalogItemCard(
             variant={item.userChoice === 'yes' ? 'solid' : 'outline'}
             tone={item.userChoice === 'yes' ? 'accent' : 'neutral'}
             disabled={busy}
-            onPress={() => setItemDecisionAction(def.id, 'yes')}
+            onPress={() => chooseYesAndInstallItemAction(def)}
           >
             {t(lang, 'itemChoiceYes')}
           </Button>
